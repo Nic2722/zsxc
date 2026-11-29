@@ -11,9 +11,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 DEEPSEEK_API_KEY = os.getenv("MODEL_DEEPSEEK_API_KEY", "")
-DEEPSEEK_BASE_URL = os.getenv(
-    "MODEL_DEEPSEEK_BASE_URL", "https://claudecode.top"
-)
+DEEPSEEK_BASE_URL = os.getenv("MODEL_DEEPSEEK_BASE_URL", "")
 QWEN_API_KEY = os.getenv("MODEL_QWEN_API_KEY", "")
 QWEN_BASE_URL = os.getenv("MODEL_QWEN_BASE_URL", "")
 SYSTEM_PROMPT = os.getenv(
@@ -38,12 +36,10 @@ MODELS = {
 
 
 def build_client(config: dict[str, str]) -> OpenAI:
-    return OpenAI(
-        api_key=config["api_key"],
-        base_url=config["base_url"],
-        timeout=60.0,
-        max_retries=2,
-    )
+    kwargs: dict = {"api_key": config["api_key"], "timeout": 60.0, "max_retries": 2}
+    if config["base_url"]:
+        kwargs["base_url"] = config["base_url"]
+    return OpenAI(**kwargs)
 
 
 def chat_stream(

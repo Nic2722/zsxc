@@ -18,10 +18,12 @@
 git clone https://github.com/Nic2722/zsxc.git
 cd zsxc
 
-uv venv && uv pip install --python .venv/Scripts/python.exe -r pyproject.toml
-# 或：pip install -e .
+uv venv && uv sync          # 依赖与版本锁定来自 uv.lock
 
-cp .env.example .env    # 填入 API Key
+# 不使用 uv 时
+pip install fastapi "uvicorn[standard]" python-dotenv langchain-openai
+
+cp .env.example .env        # 填入 API Key
 ```
 
 启动：
@@ -197,4 +199,5 @@ app.py            FastAPI 应用、会话存储、模型路由
 test.py           同功能的命令行客户端（交互式 REPL + 流式打印）
 .env.example      配置模板
 pyproject.toml    依赖声明
+uv.lock           依赖版本锁定
 ```
