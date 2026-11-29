@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.idea/
+# 老师课件，内含老师本人的 API Key
+20261127/

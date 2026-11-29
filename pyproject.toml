@@ -1,0 +1,20 @@
+[project]
+name = "test-20261125"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "langchain-openai>=1.8",
+    "openai>=3.59.0",
+    "python-dotenv>=1.2",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.scripts]
+test-20261125 = "test_20261125:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
