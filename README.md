@@ -1,149 +1,200 @@
-# FastAPI 多轮聊天接口（LangChain 版）
+# zsxc
 
-`app.py` 用 FastAPI 封装了一个多轮对话服务：模型调用走 LangChain 的 `ChatOpenAI`，
-服务端按 `session_id` 维护会话历史，支持一次性 JSON 返回和 SSE 流式返回两种模式。
+基于 **FastAPI + LangChain** 的多轮对话服务。统一封装 OpenAI 兼容接口（千问 DashScope、自建/第三方网关），
+对外提供非流式 JSON 与 SSE 流式两种响应，服务端按 `session_id` 维护会话上下文。
 
-```
-浏览器/客户端 ──POST /chat──▶ FastAPI ──▶ ChatOpenAI ──▶ 千问 / DeepSeek
-                    ▲                        │
-                    └── session_id ← 内存会话表(session_id → [System/Human/AI messages])
-```
+## 特性
 
-## 1. 环境准备
+- **多轮上下文**：服务端会话表，客户端只需带一个 `session_id`
+- **双响应模式**：`POST /chat` 拿完整结果，`POST /chat/stream` 拿增量 token
+- **多模型路由**：环境变量声明模型池，请求体里按别名切换
+- **全异步**：`ainvoke` / `astream`，不阻塞事件循环
+- **流式安全**：单会话串行锁 + 失败回滚，异常不会污染历史
+- **零硬编码密钥**：凭证全部来自 `.env`
 
-依赖已经装进 `.venv`（`fastapi`、`uvicorn[standard]`、`python-dotenv`、`langchain-openai`、`openai`）。
-换新环境时重新安装：
-
-```bash
-uv pip install --python .venv/Scripts/python.exe -i https://pypi.tuna.tsinghua.edu.cn/simple \
-  "fastapi>=0.115" "uvicorn[standard]>=0.30" python-dotenv "langchain-openai>=1.8"
-```
-
-## 2. 配置密钥
-
-密钥不放代码里，全部读 `.env`（已在 `.gitignore` 中）：
+## 快速开始
 
 ```bash
-cp .env.example .env   # 然后填入自己的 API Key
+git clone https://github.com/Nic2722/zsxc.git
+cd zsxc
+
+uv venv && uv pip install --python .venv/Scripts/python.exe -r pyproject.toml
+# 或：pip install -e .
+
+cp .env.example .env    # 填入 API Key
 ```
 
-| 变量 | 作用 |
-| --- | --- |
-| `CHAT_MODELS` | 逗号分隔的模型别名列表，别名会映射到下面的 `MODEL_<别名大写>_*` |
-| `CHAT_DEFAULT_MODEL` | 不传 `model` 时使用的别名 |
-| `MODEL_QWEN_NAME` / `_API_KEY` / `_BASE_URL` | 传给 `ChatOpenAI` 的 model / api_key / base_url |
-| `MODEL_QWEN_TEMPERATURE` / `_TOP_P` / `_MAX_TOKENS` | 随机性与长度参数 |
-| `MODEL_QWEN_ENABLE_THINKING` | 千问的思考开关，默认 `false` |
-| `CHAT_SYSTEM_PROMPT` | 系统提示词 |
-| `CHAT_MAX_HISTORY_MESSAGES` | 每个会话保留的对话轮数上限，默认 20 轮 |
-
-## 3. 启动
+启动：
 
 ```bash
 PYTHONUTF8=1 .venv/Scripts/python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-交互式文档：<http://127.0.0.1:8000/docs>
+- OpenAPI 文档：<http://127.0.0.1:8000/docs>
+- 健康检查：`GET /health`
 
-> 用 `python -m uvicorn` 而不是 `.venv/Scripts/uvicorn.exe`；
-> `PYTHONUTF8=1` 避免中文输出触发 GBK 编码报错。
+> Windows 下用 `python -m uvicorn` 而非 `.venv/Scripts/uvicorn.exe`；
+> `PYTHONUTF8=1` 避免非 ASCII 输出触发 GBK 编码错误。
 
-## 4. 接口
+## 配置
+
+所有配置通过环境变量注入，支持 `.env` 文件（`python-dotenv`）。
+
+### 全局
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `CHAT_MODELS` | — | 逗号分隔的模型别名列表，**必填** |
+| `CHAT_DEFAULT_MODEL` | `CHAT_MODELS` 首项 | 请求未指定 `model` 时使用 |
+| `CHAT_SYSTEM_PROMPT` | 内置中文助手提示 | 新会话首条 `system` 消息 |
+| `CHAT_MAX_HISTORY_MESSAGES` | `20` | 单会话保留的最大轮数，超出裁剪最早的历史 |
+| `CHAT_TIMEOUT_SECONDS` | `120` | 上游请求超时 |
+
+### 模型池
+
+每个别名 `X` 对应一组 `MODEL_X_*` 变量，直接映射到 `ChatOpenAI` 构造参数：
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `MODEL_X_API_KEY` | ✓ | 缺失时服务启动即报错 |
+| `MODEL_X_NAME` | | 上游模型名，默认取别名 `X` |
+| `MODEL_X_BASE_URL` | | OpenAI 兼容端点；留空走官方地址 |
+| `MODEL_X_LABEL` | | 展示名，用于 `/health` |
+| `MODEL_X_TEMPERATURE` | `1.0` | 采样温度 |
+| `MODEL_X_TOP_P` | `0.9` | 核采样 |
+| `MODEL_X_MAX_TOKENS` | `2048` | 单次回复上限 |
+| `MODEL_X_ENABLE_THINKING` | `false` | 仅对模型名以 `qwen` 开头的上游生效 |
+
+示例：
+
+```dotenv
+CHAT_MODELS=qwen,openai
+CHAT_DEFAULT_MODEL=qwen
+MODEL_QWEN_NAME=qwen-max
+MODEL_QWEN_API_KEY=sk-xxx
+MODEL_QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+```
+
+## API
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/health` | 服务状态、可用模型、当前会话数 |
-| POST | `/chat` | 非流式对话，返回完整回复 |
-| POST | `/chat/stream` | 流式对话，返回 SSE |
-| GET | `/sessions/{session_id}` | 查看某个会话的历史消息 |
-| DELETE | `/sessions/{session_id}` | 删除会话（重置上下文） |
+| GET | `/health` | 存活探针，返回模型池与活跃会话数 |
+| POST | `/chat` | 单轮补全，累加到指定会话 |
+| POST | `/chat/stream` | 同上，以 SSE 增量返回 |
+| GET | `/sessions/{session_id}` | 读取会话历史 |
+| DELETE | `/sessions/{session_id}` | 销毁会话 |
 
-请求体三个字段：`message` 必填；`session_id` 留空则新建会话；`model` 可选别名。
+### 请求体
 
-### 关于中文参数
-
-Git Bash 里 `curl -d '{"message":"你好"}'` 会被 Windows 代码页转成非法 UTF-8，服务端报
-`Error parsing the body`。两种写法任选：
-
-```bash
-# 写法 A：用 Unicode 转义（推荐，命令行纯 ASCII）
--d '{"message":"\u4f60\u597d"}'
-
-# 写法 B：body 写进文件
-printf '{"message":"你好"}' > body.json && curl --data @body.json ...
+```json
+{
+  "message": "string，1–8000 字符，必填",
+  "session_id": "string，可选；缺省时服务端创建并返回新 ID",
+  "model": "string，可选；模型别名，可在会话存续期内切换"
+}
 ```
 
-## 5. curl 测试命令
+### 响应体 `POST /chat`
 
-```bash
-# ① 健康检查
-curl -s http://127.0.0.1:8000/health
-
-# ② 第一轮：不传 session_id，服务端新建会话并返回
-curl -s -X POST http://127.0.0.1:8000/chat \
-  -H "Content-Type: application/json" \
-  -d '{"message":"\u6211\u53eb\u5f20\u4e09\uff0c\u8bb0\u4f4f\u6211\u7684\u540d\u5b57","model":"qwen"}'
-# → {"session_id":"a1b2c3d4e5f6","model":"qwen","reply":"...","history_len":3}
-
-# ③ 第二轮：带上 session_id，模型能记住上一轮
-SID=a1b2c3d4e5f6
-curl -s -X POST http://127.0.0.1:8000/chat \
-  -H "Content-Type: application/json" \
-  -d "{\"message\":\"\u6211\u53eb\u4ec0\u4e48\u540d\u5b57\uff1f\",\"session_id\":\"$SID\"}"
-
-# ④ 流式对话（SSE，-N 关闭缓冲才能看到逐字输出）
-curl -N -X POST http://127.0.0.1:8000/chat/stream \
-  -H "Content-Type: application/json" \
-  -d "{\"message\":\"\u5199\u4e00\u9996\u5173\u4e8e\u5927\u96fe\u7684\u8bd7\",\"session_id\":\"$SID\"}"
-
-# ⑤ 查看会话历史
-curl -s http://127.0.0.1:8000/sessions/$SID
-
-# ⑥ 重置会话
-curl -s -X DELETE http://127.0.0.1:8000/sessions/$SID
-
-# ⑦ 错误分支
-curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8000/chat \
-  -H "Content-Type: application/json" -d '{"message":"hi","session_id":"不存在"}'   # 404
-curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
-  -d '{"message":"hi","model":"xxx"}'                                              # 400 未知模型
-curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
-  -d '{"message":""}'                                                              # 422 校验失败
+```json
+{
+  "session_id": "9f2c1a7b3e4d",
+  "model": "qwen",
+  "reply": "助手回复全文",
+  "history_len": 5
+}
 ```
 
-SSE 输出格式：
+### SSE 协议 `POST /chat/stream`
+
+`Content-Type: text/event-stream`，四类事件：
+
+| 事件 | 数据 | 时机 |
+| --- | --- | --- |
+| `meta` | `{"session_id","model"}` | 立即下发，客户端据此保存会话 ID |
+| `delta` | `{"text":"增量片段"}` | 每个 token 块 |
+| `error` | `{"message"}` | 上游异常，随后关闭连接 |
+| `done` | `{"text_len","history_len"}` | 正常结束 |
 
 ```
 event: meta
-data: {"session_id":"a1b2c3d4e5f6","model":"qwen"}
+data: {"session_id":"9f2c1a7b3e4d","model":"qwen"}
 
 event: delta
-data: {"text":"大"}
-
-event: delta
-data: {"text":"雾"}
+data: {"text":"你好"}
 
 event: done
-data: {"text_len":128,"history_len":5}
+data: {"text_len":6,"history_len":5}
 ```
 
-前端按 `event:` 名分发即可：`meta` 拿会话号，`delta` 累加正文，`error` 提示失败，`done` 收尾。
+### 状态码
 
-## 6. 实现要点
+| 码 | 触发条件 |
+| --- | --- |
+| `400` | `model` 别名不在模型池中 |
+| `404` | `session_id` 不存在或已被销毁 |
+| `422` | 请求体校验失败（`message` 为空或超长） |
+| `502` | 上游模型调用失败，`detail` 透传上游错误码 |
 
-- **多轮记忆**：`SessionStore` 是 `dict[session_id, Session]`，`Session.messages` 存 LangChain
-  消息对象（`SystemMessage` / `HumanMessage` / `AIMessage`），超过 `CHAT_MAX_HISTORY_MESSAGES`
-  轮自动裁剪最早的对话。
-- **并发安全**：每个会话一把 `asyncio.Lock`，同一会话的请求串行执行，避免历史写乱。
-- **失败不留脏数据**：调用失败时撤回本轮 `HumanMessage`（新建的会话直接删除），和 `test.py`
-  里 `messages.pop()` 的行为一致。
-- **异步调用**：用 `ainvoke` / `astream`，不会阻塞事件循环；`ChatOpenAI` 在启动时按别名各建一个实例复用。
-- **思考过程**：`langchain_openai` 1.8 明确不提取第三方网关的 `reasoning_content`
-  （见 `langchain_openai/chat_models/base.py` 顶部说明），所以流式响应只有正文。
-  需要思考内容得换 provider 专用包或继续用原生 `openai` SDK。
+## 调用示例
 
-## 7. 备注
+```bash
+BASE=http://127.0.0.1:8000
 
-- 会话表在内存里，服务重启即清空。要长期保存按课件第 5 章换 `RedisChatMessageHistory`。
-- `test.py` 是原来的命令行版本，保留作对照，未改动。
-- 千问 key 和 DeepSeek 代理 token 目前都已失效（401），接口逻辑本身已用假模型离线验证通过。
+# 健康检查
+curl -s $BASE/health
+
+# 首轮：不传 session_id
+curl -s -X POST $BASE/chat -H "Content-Type: application/json" \
+  -d '{"message":"\u4f60\u597d","model":"qwen"}'
+
+# 续聊：带上 session_id
+curl -s -X POST $BASE/chat -H "Content-Type: application/json" \
+  -d '{"message":"\u6211\u53eb\u4ec0\u4e48","session_id":"9f2c1a7b3e4d"}'
+
+# 流式（-N 关闭缓冲）
+curl -N -X POST $BASE/chat/stream -H "Content-Type: application/json" \
+  -d '{"message":"\u5199\u4e00\u9996\u8bd7","session_id":"9f2c1a7b3e4d"}'
+
+# 查看 / 销毁会话
+curl -s $BASE/sessions/9f2c1a7b3e4d
+curl -s -X DELETE $BASE/sessions/9f2c1a7b3e4d
+```
+
+> Windows Git Bash 下 `curl -d '{"message":"中文"}'` 会被控制台代码页转成非法 UTF-8，
+> 服务端返回 `Error parsing the body`。用 `\uXXXX` 转义，或 `printf '...' > body.json` 后 `--data @body.json`。
+
+## 设计说明
+
+**会话存储** —— `SessionStore` 为 `dict[session_id, Session]`，进程内内存结构；`Session.messages`
+直接存放 LangChain 消息对象（`SystemMessage` / `HumanMessage` / `AIMessage`），无需二次序列化。
+进程重启即清空，需要持久化时替换 `SessionStore` 内部实现即可，接口层不受影响。
+
+**上下文裁剪** —— 保留首条 `system` 消息，从最早的历史开始丢弃，上限由
+`CHAT_MAX_HISTORY_MESSAGES` 控制，防止长会话超出模型上下文窗口。
+
+**并发控制** —— 每个会话独立 `asyncio.Lock`，同一会话的请求串行执行，避免并发写入把历史顺序打乱；
+不同会话之间无锁竞争。全局会话表另有一把 `asyncio.Lock` 保护增删。
+
+**错误语义** —— 上游调用失败时撤回本轮 `HumanMessage`；若会话是本次请求新建的，直接销毁，
+不留下只有半截上下文的会话。SSE 场景下已发出的 `delta` 无法撤回，因此不写入历史，
+统一以 `error` 事件告知客户端。
+
+**模型实例** —— 启动时按别名各构建一个 `ChatOpenAI` 并复用，避免每请求重建连接池。
+
+## 已知限制
+
+- 会话不持久化，重启丢失；无跨进程共享，不支持多 worker 部署（`--workers > 1` 时各进程会话表独立）。
+- `langchain-openai` 不解析第三方网关返回的 `reasoning_content` 等非标准字段，
+  思考链内容不会出现在响应中；如上游支持，需改用厂商专用客户端或原生 SDK。
+- 无鉴权层，默认面向本地或内网调试；公网暴露前需自行加 API Key 校验或反向代理。
+
+## 项目结构
+
+```
+app.py            FastAPI 应用、会话存储、模型路由
+test.py           同功能的命令行客户端（交互式 REPL + 流式打印）
+.env.example      配置模板
+pyproject.toml    依赖声明
+```
