@@ -1,7 +1,7 @@
 """LangGraph 版 tool_loop：agent 与 tools 节点循环，checkpointer 提供多轮记忆。
 
-对照 20261201/test1-3.py 里手写的 `while True` + `run_tool` 分支：
-循环控制交给图的条件边，工具分发交给 ToolNode，历史累积交给 add_messages。
+循环由图的条件边控制：模型产出 tool_calls 就交给 ToolNode 执行，否则结束本轮；
+历史用 add_messages 增量合并，按 thread_id 存进 MemorySaver。
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class State(TypedDict):
 
 
 # --------------------------------------------------------------------------- #
-# 2. 工具：@tool 的 docstring 与类型注解即 schema，无需再手写 run_tool 分支
+# 2. 工具：@tool 的 docstring 与类型注解即 schema，模型据此决定调用哪个、传什么参
 # --------------------------------------------------------------------------- #
 @tool
 def get_weather(city: str) -> str:
@@ -63,7 +63,7 @@ TOOLS = [get_weather, add]
 
 
 # --------------------------------------------------------------------------- #
-# 3. 模型：bind_tools 后由模型自己产出 tool_calls，不再用 JSON 提示词模拟
+# 3. 模型：bind_tools 把工具 schema 一并下发，返回的 tool_calls 交给图去执行
 # --------------------------------------------------------------------------- #
 llm_with_tools = ChatOllama(
     model=OLLAMA_MODEL,
