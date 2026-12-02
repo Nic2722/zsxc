@@ -167,6 +167,53 @@ curl -s -X DELETE $BASE/sessions/9f2c1a7b3e4d
 > Windows Git Bash 下 `curl -d '{"message":"中文"}'` 会被控制台代码页转成非法 UTF-8，
 > 服务端返回 `Error parsing the body`。用 `\uXXXX` 转义，或 `printf '...' > body.json` 后 `--data @body.json`。
 
+## 工具调用图
+
+`tool_loop.py` 是一个独立的命令行客户端，用 LangGraph 把「模型 → 工具 → 模型」的循环显式建图，
+并靠 checkpointer 让同一会话跨轮累积上下文。不依赖 `app.py`，可单独运行。
+
+```bash
+.venv/Scripts/python.exe tool_loop.py          # 读 .env 里的 OLLAMA_* 
+```
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Ollama 服务地址，跨机调用时改成对方 IP |
+| `OLLAMA_MODEL` | `qwen3:4b` | 需具备工具调用能力的模型 |
+| `TOOL_LOOP_SYSTEM_PROMPT` | 内置中文提示 | 每轮前置注入，不落库 |
+
+图结构：
+
+```
+START → agent ──(有 tool_calls)──> tools ──┐
+          ▲                                │
+          └────────────────────────────────┘
+          └──(无 tool_calls)──> END
+```
+
+- `agent` 节点复用同一个 `ChatOllama` 实例，调用前把工具 `bind_tools` 上去
+- `tools` 节点是 `ToolNode`，按 `tool_calls` 自动分发并回填 `ToolMessage`
+- `add_conditional_edges` 的判据是最后一条 `AIMessage` 是否带 `tool_calls`
+- 多轮记忆：`MessagesState` + `add_messages` 增量合并，`MemorySaver` 按 `thread_id` 存档
+
+内置工具 `get_weather(city)`、`add(a, b)` 为占位实现，接入真实 API 时替换函数体即可。
+
+交互命令：`history` 查看当前上下文条数，`reset` 切换 `thread_id` 开新会话，`exit` 退出。
+
+```
+你：北京今天天气怎么样？
+  [agent] 调用工具 get_weather{'city': '北京'}
+  [tools] get_weather → 晴，3°C，西北风 2 级
+助手：北京今天晴，3°C，西北风 2 级。
+
+你：上海和成都呢？          # 省略主语的追问，依赖上一轮上下文
+  [agent] 调用工具 get_weather{'city': '上海'}
+  [agent] 调用工具 get_weather{'city': '成都'}
+  [tools] get_weather → 多云，8°C
+  [tools] get_weather → 小雨，12°C
+助手：上海多云 8°C；成都小雨 12°C。
+```
+
 ## 设计说明
 
 **会话存储** —— `SessionStore` 为 `dict[session_id, Session]`，进程内内存结构；`Session.messages`
@@ -196,7 +243,8 @@ curl -s -X DELETE $BASE/sessions/9f2c1a7b3e4d
 
 ```
 app.py            FastAPI 应用、会话存储、模型路由
-test.py           同功能的命令行客户端（交互式 REPL + 流式打印）
+test.py           OpenAI 兼容接口的命令行客户端（交互式 REPL + 流式打印）
+tool_loop.py      LangGraph 工具调用图 + checkpointer 多轮记忆
 .env.example      配置模板
 pyproject.toml    依赖声明
 uv.lock           依赖版本锁定
