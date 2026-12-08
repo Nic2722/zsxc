@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-import os
-
-_NO_PROXY = ",".join(h for h in os.getenv("NO_PROXY", "").split(",") if ":" not in h)
-os.environ["NO_PROXY"] = os.environ["no_proxy"] = _NO_PROXY or "localhost,127.0.0.1"
-
 import re
 import sqlite3
 from typing import Annotated, TypedDict
 
-from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_ollama import ChatOllama
@@ -19,7 +13,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
-load_dotenv()
+OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+OLLAMA_MODEL = "qwen3:4b"
 
 
 class Intent(BaseModel):
@@ -224,9 +219,12 @@ def build_graph(model, conn: sqlite3.Connection):
 
 
 def main() -> None:
-    model = ChatOllama(model=os.getenv("OLLAMA_MODEL", "qwen3:4b"),
-                       base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-                       temperature=0)
+    model = ChatOllama(
+        model=OLLAMA_MODEL,
+        base_url=OLLAMA_BASE_URL,
+        temperature=0,
+        client_kwargs={"trust_env": False},
+    )
     conn = init_db()
     graph = build_graph(model, conn)
     print("示例：技术部工资最高的员工是谁？/ 每个部门的订单总额。输入 exit 退出。")
